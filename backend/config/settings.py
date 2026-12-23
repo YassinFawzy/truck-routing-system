@@ -16,6 +16,15 @@ from pathlib import Path
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Load backend/.env (gitignored) into os.environ — dev convenience only.
+_env_file = BASE_DIR / '.env'
+if _env_file.exists():
+    for _line in _env_file.read_text().splitlines():
+        _line = _line.strip()
+        if _line and not _line.startswith('#') and '=' in _line:
+            _k, _, _v = _line.partition('=')
+            os.environ.setdefault(_k.strip(), _v.strip())
+
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
@@ -146,3 +155,14 @@ CORS_ALLOWED_ORIGINS = [
     ).split(',')
     if o.strip()
 ]
+
+# ---------------------------------------------------------------------------
+# External service configuration (values may come from .env / environment)
+# ---------------------------------------------------------------------------
+ORS_API_KEY = os.environ.get('ORS_API_KEY', '')
+ORS_BASE_URL = os.environ.get(
+    'ORS_BASE_URL', 'https://api.heigit.org/openrouteservice/v2')
+OPEN_METEO_FORECAST_URL = os.environ.get(
+    'OPEN_METEO_FORECAST_URL', 'https://api.open-meteo.com/v1/forecast')
+OPEN_METEO_GEOCODE_URL = os.environ.get(
+    'OPEN_METEO_GEOCODE_URL', 'https://geocoding-api.open-meteo.com/v1/search')
