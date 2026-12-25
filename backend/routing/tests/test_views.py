@@ -53,7 +53,12 @@ def _weather_callback(request):
 
 
 def _mock_short_trip_plan_mocks():
-    """Geocode x2 + one ORS alternatives call (short trip) + weather."""
+    """Geocode x2 + one ORS alternatives call (short trip) + weather.
+
+    The three ORS features have distinct (parallel-offset) geometries — the
+    routing adapter dedupes by shared length, so identical synthetic lines
+    would collapse to one route.
+    """
     responses.add(responses.GET, GEOCODE_URL,
                   json=_geo_body("Chicago", CHICAGO[0], CHICAGO[1]),
                   match=[responses.matchers.query_param_matcher({"name": "Chicago"}, strict_match=False)])
@@ -61,7 +66,8 @@ def _mock_short_trip_plan_mocks():
                   json=_geo_body("Evanston", EVANSTON[0], EVANSTON[1]),
                   match=[responses.matchers.query_param_matcher({"name": "Evanston"}, strict_match=False)])
     responses.add(responses.POST, ORS_URL, json=ors_collection(
-        ors_feature(18000, 1300), ors_feature(18500, 1400), ors_feature(19000, 1500)))
+        ors_feature(18000, 1300), ors_feature(18500, 1400, offset_km=8),
+        ors_feature(19000, 1500, offset_km=16)))
     responses.add_callback(responses.GET, WEATHER_URL, callback=_weather_callback,
                            content_type="application/json")
 
@@ -83,6 +89,20 @@ def _post(payload):
         "/api/plan/", data=json.dumps(payload), content_type="application/json"
     )
     return views.plan(request)
+
+
+def _post_routes(payload):
+    request = RequestFactory().post(
+        "/api/plan/routes/", data=json.dumps(payload), content_type="application/json"
+    )
+    return views.plan_routes(request)
+
+
+def _post_assess(payload):
+    request = RequestFactory().post(
+        "/api/plan/assess/", data=json.dumps(payload), content_type="application/json"
+    )
+    return views.plan_assess(request)
 
 
 @pytest.fixture()
@@ -143,6 +163,42 @@ class TestPlanValidation:
 
 
 @pytest.mark.usefixtures("weather_mocks")
+class TestPickedCoordinates:
+    """Optional *_coords/*_timezone from the frontend place-picker.
+
+    No geocode mocks are registered in these tests: if the view tried to
+    geocode, the real HTTP call would fail and the pipeline would 502.
+    """
+
+    @responses.activate
+    def test_coords_skip_geocode_and_resolve_exactly(self):
+        responses.add(responses.POST, ORS_URL, json=ors_collection(
+            ors_feature(18000, 1300), ors_feature(18500, 1400), ors_feature(19000, 1500)))
+        departure = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT08:00")
+        response = _post({
+            "origin": "Springfield, Illinois, United States",
+            "destination": "Peoria, Illinois, United States",
+            "origin_coords": [39.7817, -89.6501],
+            "destination_coords": [40.6936, -89.589],
+            "origin_timezone": "America/Chicago",
+            "destination_timezone": "America/Chicago",
+            "departure_local": departure,
+            "load_weight_lb": 34000,
+        })
+        assert response.status_code == 200
+        trip = json.loads(response.content)["trip"]
+        assert trip["origin"] == "Springfield, Illinois, United States"
+        assert trip["origin_coords"] == [39.7817, -89.6501]
+        assert trip["destination_coords"] == [40.6936, -89.589]
+
+    def test_out_of_range_coords_rejected(self):
+        departure = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT08:00")
+        response = _post(_post_body(origin_coords=[95.0, -89.0], departure_local=departure))
+        assert response.status_code == 400
+        assert "origin_coords" in json.loads(response.content)["errors"]
+
+
+@pytest.mark.usefixtures("weather_mocks")
 class TestPlanHappyPath:
     @responses.activate
     def test_plan_returns_three_scored_routes(self):
@@ -177,6 +233,74 @@ class TestPlanHappyPath:
         assert first["risk_miles"]["low"] == pytest.approx(first["distance_mi"])
         assert first["blocked"] is False
         assert first["recommended"] is True
+
+
+@pytest.mark.usefixtures("weather_mocks")
+class TestStagedPlan:
+    """POST /api/plan/routes/ (stage 1) and POST /api/plan/assess/
+    (stage 2): the staged contract the progressive-loading frontend uses.
+    """
+
+    @responses.activate
+    def test_routes_stage_returns_plan_without_weather(self):
+        _mock_short_trip_plan_mocks()
+        response = _post_routes(_post_body())
+        assert response.status_code == 200
+        payload = json.loads(response.content)
+
+        assert payload["status"] == "routed"
+        assert payload["plan_id"]
+        assert len(payload["routes"]) == 3
+        trip = payload["trip"]
+        assert trip["load_weight_lb"] == 34000
+        assert "recommendation" not in payload
+
+        for route in payload["routes"]:
+            assert route["geometry"], "geometry must be present for the map"
+            assert route["duration_h"] > 0
+            cps = route["checkpoints"]
+            assert cps[0]["mile"] == 0.0
+            assert cps[-1]["mile"] == pytest.approx(route["distance_mi"], rel=1e-6)
+            # stage 1 carries positions/timing only — no weather risk yet
+            assert all(set(c.keys()) == {"mile", "lat", "lon", "eta_utc"} for c in cps)
+
+    @responses.activate
+    def test_assess_completes_staged_plan(self):
+        _mock_short_trip_plan_mocks()
+        routed = json.loads(_post_routes(_post_body()).content)
+
+        response = _post_assess({"plan_id": routed["plan_id"], "load_weight_lb": 34000})
+        assert response.status_code == 200
+        payload = json.loads(response.content)
+
+        assert payload["plan_id"] == routed["plan_id"]
+        rec = payload["recommendation"]
+        assert rec["route_id"] == "route-1"
+        first = payload["routes"][0]
+        assert first["recommended"] is True
+        assert first["risk_miles"]["low"] == pytest.approx(first["distance_mi"])
+        assert all(c["unknown"] is False for c in first["checkpoints"])
+        # geometry survives the merge
+        assert first["geometry"] == routed["routes"][0]["geometry"]
+
+    @responses.activate
+    def test_assess_unknown_plan_is_404(self):
+        response = _post_assess({"plan_id": "nope123", "load_weight_lb": 34000})
+        assert response.status_code == 404
+
+    @responses.activate
+    def test_assess_validates_load_weight(self):
+        _mock_short_trip_plan_mocks()
+        routed = json.loads(_post_routes(_post_body()).content)
+        response = _post_assess({"plan_id": routed["plan_id"], "load_weight_lb": 0})
+        assert response.status_code == 400
+        assert "load_weight_lb" in json.loads(response.content)["errors"]
+
+    @responses.activate
+    def test_routes_stage_validates_load_weight(self):
+        response = _post_routes(_post_body(load_weight_lb=0))
+        assert response.status_code == 400
+        assert "load_weight_lb" in json.loads(response.content)["errors"]
 
 
 @pytest.mark.usefixtures("weather_mocks")

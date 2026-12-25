@@ -1,15 +1,24 @@
 """Adapter tests — geocode, ORS routing, and Open-Meteo weather, all mocked."""
 import json
+import math
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import requests
 import responses
 
 from routing.services.cache import TTLCache
 from routing.services.geocode import GeocodeError, geocode, local_to_utc
-from routing.services.routing import RouteGeometry, RoutingError, fetch_routes, haversine_km
+from routing.services.routing import (
+    RouteGeometry,
+    RoutingError,
+    clear_cache,
+    dedupe_routes,
+    fetch_routes,
+    haversine_km,
+)
 from routing.services.weather import WeatherError, clear_cache, fetch_hourly, value_at
 
 ORS_URL = re.compile(
@@ -23,11 +32,13 @@ EVANSTON = (42.045, -87.688)
 ATLANTA = (33.749, -84.388)
 
 
-def ors_feature(distance_m, duration_s, n_points=12):
+def ors_feature(distance_m, duration_s, n_points=12, offset_km=0.0):
     """Synthetic ORS geojson feature: straight line Chicago -> Evanston.
 
     Coordinates are [lon, lat] (GeoJSON order). Steps end at indices
-    4, 8, n-1 with fractional distance/duration sums.
+    4, 8, n-1 with fractional distance/duration sums. offset_km displaces
+    the whole line perpendicular to the OD direction — parallel geometry,
+    needed so the dedupe/ladder sees distinct routes.
     """
     coords = [
         [
@@ -36,6 +47,13 @@ def ors_feature(distance_m, duration_s, n_points=12):
         ]
         for i in range(n_points)
     ]
+    if offset_km:
+        dlat = 42.045 - 41.8781
+        dlon = -87.688 + 87.6298
+        norm = math.hypot(dlat, dlon) or 1.0
+        dlat_km = (offset_km * -dlon / norm) / 111.32
+        dlon_km = (offset_km * dlat / norm) / (111.32 * math.cos(math.radians(41.9)))
+        coords = [[lon + dlon_km, lat + dlat_km] for (lon, lat) in coords]
     fractions = [0.4, 0.35, 0.25]
     bounds = [0]
     for f in fractions:
@@ -81,6 +99,73 @@ def mock_geocode(query, lat, lon, tz="America/Chicago"):
     )
 
 
+def lateral_km_and_side(origin, dest, point):
+    """Perpendicular distance (km) of point from the OD line, plus side.
+
+    Local-tangent km space (equirectangular, cos-corrected longitude),
+    matching the adapter's via-point displacement within ~1%.
+    """
+    lat_o, lon_o = origin
+    lat_d, lon_d = dest
+    mid_lat = (lat_o + lat_d) / 2
+    kx = 111.32 * math.cos(math.radians(mid_lat))  # km per deg lon
+    ky = 111.32                                    # km per deg lat
+    dx = (lon_d - lon_o) * kx
+    dy = (lat_d - lat_o) * ky
+    norm = math.hypot(dx, dy) or 1.0
+    px = (point[1] - lon_o) * kx
+    py = (point[0] - lat_o) * ky
+    cross = dx * py - dy * px  # 2D cross: |d| × perpendicular distance
+    return abs(cross) / norm, (1 if cross > 0 else -1)
+
+
+def ors_ladder_callback(
+    direct_m,
+    direct_s,
+    via_m,
+    via_s,
+    alternatives=None,
+    via_fail_above_km=None,
+    fail_body=None,
+):
+    """One registered callback serving the whole ORS ladder.
+
+    A single registration is reused for every matching call without popping
+    registry entries, so the adapter's CONCURRENT side-by-side via calls see
+    a stable mock. Responds by body shape:
+      - alternative_routes key  -> `alternatives` collection (or direct)
+      - 2 coordinates           -> direct feature
+      - 3 coordinates           -> via feature, geometry offset by the signed
+        lateral distance of the via point; when `via_fail_above_km` is set
+        and exceeded, an unsnappable-point 400 instead (drives halving).
+    """
+
+    def callback(request):
+        body = json.loads(request.body)
+        coords = body["coordinates"]
+        if "alternative_routes" in body:
+            collection = alternatives or ors_collection(ors_feature(direct_m, direct_s))
+            return (200, {}, json.dumps(collection))
+        if len(coords) == 2:
+            return (200, {}, json.dumps(ors_collection(ors_feature(direct_m, direct_s))))
+        origin = (coords[0][1], coords[0][0])
+        dest = (coords[2][1], coords[2][0])
+        via = (coords[1][1], coords[1][0])  # [lon, lat] -> (lat, lon)
+        off_km, side = lateral_km_and_side(origin, dest, via)
+        if via_fail_above_km is not None and off_km > via_fail_above_km:
+            return (400, {}, json.dumps(fail_body))
+        return (200, {}, json.dumps(ors_collection(ors_feature(via_m, via_s, offset_km=off_km * side))))
+
+    return callback
+
+
+def _mock_ladder(**kwargs):
+    responses.add_callback(
+        responses.POST, ORS_URL, callback=ors_ladder_callback(**kwargs),
+        content_type="application/json",
+    )
+
+
 class TestGeocode:
     @responses.activate
     def test_geocode_returns_top_result(self):
@@ -121,7 +206,8 @@ class TestRouting:
         responses.add(
             responses.POST, ORS_URL,
             json=ors_collection(
-                ors_feature(18000, 1300), ors_feature(18500, 1400), ors_feature(19000, 1500),
+                ors_feature(18000, 1300), ors_feature(18500, 1400, offset_km=8),
+                ors_feature(19000, 1500, offset_km=16),
             ),
         )
         routes = fetch_routes(CHICAGO, EVANSTON)
@@ -140,9 +226,7 @@ class TestRouting:
 
     @responses.activate
     def test_long_trip_builds_via_corridors(self):
-        responses.add(responses.POST, ORS_URL, json=ors_collection(ors_feature(1156048, 49208)))
-        responses.add(responses.POST, ORS_URL, json=ors_collection(ors_feature(1200000, 50000)))
-        responses.add(responses.POST, ORS_URL, json=ors_collection(ors_feature(1210000, 50500)))
+        _mock_ladder(direct_m=1156048, direct_s=49208, via_m=1200000, via_s=50000)
         routes = fetch_routes(CHICAGO, ATLANTA)
         assert len(routes) == 3
         bodies = [json.loads(c.request.body) for c in responses.calls]
@@ -153,23 +237,102 @@ class TestRouting:
 
     @responses.activate
     def test_unsnappable_via_point_retries_with_smaller_offset(self):
-        error = {"error": {"code": 2010,
-                           "message": "Could not find routable point within a radius of "
-                                      "350.0 meters of specified coordinate 1"}}
-        responses.add(responses.POST, ORS_URL, json=ors_collection(ors_feature(1156048, 49208)))
-        responses.add(responses.POST, ORS_URL, json=error, status=400)
-        responses.add(responses.POST, ORS_URL, json=ors_collection(ors_feature(1200000, 50000)))
-        responses.add(responses.POST, ORS_URL, json=error, status=400)
-        responses.add(responses.POST, ORS_URL, json=ors_collection(ors_feature(1210000, 50500)))
+        fail_body = {"error": {"code": 2010,
+                               "message": "Could not find routable point within a radius of "
+                                          "350.0 meters of specified coordinate 1"}}
+        # first ladder attempt (12% offset ≈ 100 km) is unsnappable; the
+        # halved offset (≈ 50 km) snaps and returns a distinct route
+        _mock_ladder(direct_m=1156048, direct_s=49208, via_m=1200000, via_s=50000,
+                     via_fail_above_km=60, fail_body=fail_body)
         routes = fetch_routes(CHICAGO, ATLANTA)
         assert len(routes) == 3  # direct + 2 retried via routes
         assert len(responses.calls) == 5  # direct + (fail, retry) x2
+
+    @responses.activate
+    def test_short_trip_ladder_supplements_with_via_routes(self):
+        # alternatives returns a duplicate of its own best route — only one
+        # distinct route — so the ladder must add direct + via candidates
+        alternatives = ors_collection(ors_feature(18000, 1300), ors_feature(18000, 1300))
+        _mock_ladder(direct_m=18000, direct_s=1300, via_m=18500, via_s=1400,
+                     alternatives=alternatives)
+        routes = fetch_routes(CHICAGO, EVANSTON)
+        assert len(routes) == 3
+        bodies = [json.loads(c.request.body) for c in responses.calls]
+        assert "alternative_routes" in bodies[0]
+        direct_calls = [b for b in bodies if "alternative_routes" not in b
+                        and len(b["coordinates"]) == 2]
+        via_calls = [b for b in bodies if len(b["coordinates"]) == 3]
+        assert len(direct_calls) == 1  # direct route tried (then deduped)
+        assert len(via_calls) == 2     # one batch of two sides reaches 3
+
+    @responses.activate
+    def test_retry_on_transport_failure_then_success(self):
+        responses.add(responses.POST, ORS_URL, body=requests.ConnectionError("boom"))
+        responses.add(
+            responses.POST, ORS_URL,
+            json=ors_collection(
+                ors_feature(18000, 1300), ors_feature(18500, 1400, offset_km=8),
+                ors_feature(19000, 1500, offset_km=16),
+            ),
+        )
+        routes = fetch_routes(CHICAGO, EVANSTON)
+        assert len(routes) == 3
+        assert len(responses.calls) == 2  # unreachable, then the retry
+
+    @responses.activate
+    def test_no_retry_on_4xx_validation_errors(self):
+        responses.add(
+            responses.POST, ORS_URL,
+            json={"error": {"message": "unsnappable coordinate"}}, status=400,
+        )
+        with pytest.raises(RoutingError):
+            fetch_routes(CHICAGO, EVANSTON)
+        # alternatives fails 400 (no retry), the direct call falls through and
+        # fails 400 too (no retry) — two calls, never three
+        assert len(responses.calls) == 2
+
+    @responses.activate
+    def test_route_cache_hit_skips_ors(self):
+        responses.add(
+            responses.POST, ORS_URL,
+            json=ors_collection(
+                ors_feature(18000, 1300), ors_feature(18500, 1400, offset_km=8),
+                ors_feature(19000, 1500, offset_km=16),
+            ),
+        )
+        first = fetch_routes(CHICAGO, EVANSTON)
+        assert len(responses.calls) == 1
+        second = fetch_routes(CHICAGO, EVANSTON)
+        assert len(responses.calls) == 1  # cache hit — no new ORS call
+        assert len(second) == 3
+        assert second[0].distance_mi == pytest.approx(first[0].distance_mi)
 
     @responses.activate
     def test_service_failure_raises_routing_error(self):
         responses.add(responses.POST, ORS_URL, json={"error": {"message": "down"}}, status=500)
         with pytest.raises(RoutingError):
             fetch_routes(CHICAGO, EVANSTON)
+        # 5xx retried once in the alternatives call (2), then the direct call
+        # falls through and retries once too (2) — then the error propagates
+        assert len(responses.calls) == 4
+
+    def test_dedupe_discards_duplicate_geometry(self):
+        def route(coords):
+            return RouteGeometry(coords=coords, anchors=[(0, 0.0, 0.0)],
+                                 distance_mi=1.0, duration_h=1.0)
+
+        base = [(41.0, -87.0), (41.5, -87.3), (42.0, -87.6)]
+        twin = list(base)  # identical geometry
+        offset = [(41.02, -87.0), (41.52, -87.3), (42.02, -87.6)]  # ~2 km off
+        kept = dedupe_routes([route(base), route(twin), route(offset)], [])
+        assert len(kept) == 2
+        assert kept[0].coords == base
+        assert kept[1].coords == offset
+        # already-accepted routes also veto candidates
+        kept2 = dedupe_routes([route(offset)], [route(base)])
+        assert len(kept2) == 1
+        kept3 = dedupe_routes([route(twin)], [route(base)])
+        assert kept3 == []
 
     def test_haversine_known_distance(self):
         km = haversine_km(41.8781, -87.6298, 33.749, -84.388)
