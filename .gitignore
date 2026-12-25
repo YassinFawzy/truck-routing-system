@@ -14,6 +14,18 @@ db.sqlite3
 node_modules/
 dist/
 
+# Tessera memory store (machine-local)
+.tessera-state/
+
+# Agent / browser-testing tool artifacts (machine-local)
+.pi/
+.playwright-cli/
+frontend/.playwright-cli/
+
+# Project docs and planning notes (kept local, not published)
+/docs/
+/PLAN.md
+
 # Editors / OS
 .DS_Store
 .idea/
