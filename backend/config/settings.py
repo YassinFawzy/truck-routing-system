@@ -166,3 +166,29 @@ OPEN_METEO_FORECAST_URL = os.environ.get(
     'OPEN_METEO_FORECAST_URL', 'https://api.open-meteo.com/v1/forecast')
 OPEN_METEO_GEOCODE_URL = os.environ.get(
     'OPEN_METEO_GEOCODE_URL', 'https://geocoding-api.open-meteo.com/v1/search')
+
+# ---------------------------------------------------------------------------
+# Logging — per-stage pipeline timing (routing.timing), one INFO line per
+# stage with a per-request id. Evidence for first-fail diagnosis (B2).
+# ---------------------------------------------------------------------------
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'timing': {'format': '{message}', 'style': '{'},
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'timing',
+        },
+    },
+    'loggers': {
+        'routing.timing': {
+            'handlers': ['console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+    },
+}

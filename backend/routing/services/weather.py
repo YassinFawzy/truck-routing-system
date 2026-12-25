@@ -16,6 +16,7 @@ to a list here either way.
 """
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -23,10 +24,14 @@ import requests
 from django.conf import settings
 
 from .cache import TTLCache
+from .logctx import log_event
 
 FORECAST_HORIZON_DAYS = 16  # Open-Meteo hourly maximum — drives input validation
 HOURLY_VARS = ("wind_speed_10m", "rain", "snowfall")
 _CACHE = TTLCache(ttl_seconds=900)
+WEATHER_TIMEOUT_S = 30
+
+_session = requests.Session()
 
 
 class WeatherError(Exception):
@@ -66,21 +71,27 @@ def _fetch(points: list[tuple[float, float]], start_utc: datetime, end_utc: date
     }
     last_exc: Exception | None = None
     for attempt in range(2):  # one retry on transient failures
+        started = time.perf_counter()
         try:
-            resp = requests.get(
-                settings.OPEN_METEO_FORECAST_URL, params=params, timeout=30
+            resp = _session.get(
+                settings.OPEN_METEO_FORECAST_URL, params=params, timeout=WEATHER_TIMEOUT_S
             )
-            if resp.status_code >= 500:
-                last_exc = WeatherError(f"weather service error (HTTP {resp.status_code})")
-                continue
-            if resp.status_code != 200:
-                raise WeatherError(f"weather service error (HTTP {resp.status_code})")
-            payload = resp.json()
-            if isinstance(payload, dict):
-                payload = [payload]
-            return _index_response(payload, points)
         except requests.RequestException as exc:
             last_exc = WeatherError(f"weather service unreachable: {exc}")
+            log_event("weather_call", attempt=attempt + 1, status="unreachable",
+                      elapsed_ms=round((time.perf_counter() - started) * 1000))
+            continue
+        log_event("weather_call", attempt=attempt + 1, http=resp.status_code,
+                  elapsed_ms=round((time.perf_counter() - started) * 1000))
+        if resp.status_code >= 500:
+            last_exc = WeatherError(f"weather service error (HTTP {resp.status_code})")
+            continue
+        if resp.status_code != 200:
+            raise WeatherError(f"weather service error (HTTP {resp.status_code})")
+        payload = resp.json()
+        if isinstance(payload, dict):
+            payload = [payload]
+        return _index_response(payload, points)
     raise last_exc or WeatherError("weather service failed")
 
 
