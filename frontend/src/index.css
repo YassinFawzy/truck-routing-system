@@ -1,31 +1,1286 @@
+/* ============================================================
+   Route Planner — design system
+   Daylight paper theme for a weather-aware truck router.
+   Deep amber (DOT hazard) = interactive elements ONLY.
+   The warm ramp (green → crimson) = weather-risk data ONLY.
+   Radii: panels 12 · controls 8 · chips pill.
+   ============================================================ */
+
 :root {
-  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  line-height: 1.5;
-  font-weight: 400;
+  color-scheme: light;
 
-  color-scheme: dark;
-  color: #e8ecf1;
-  background-color: #0d1117;
+  /* surfaces */
+  --bg: #f5f7f9;
+  --surface: #ffffff;
+  --surface-2: #eef1f4;
+  --surface-3: #e3e8ed;
+  --line: #dde3e9;
+  --line-strong: #b9c3cd;
 
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
+  /* text */
+  --text: #1a2129;
+  --text-2: #4f5a65;
+  --text-3: #71808d;
+
+  /* accent — interactive + brand only.
+     Deep amber holds AA contrast on white; hover darkens per light-theme rules. */
+  --accent: #a8690e;
+  --accent-strong: #8f5a0c;
+  --accent-ink: #fff8ee;
+  --accent-dim: rgba(168, 105, 14, 0.12);
+
+  /* risk ramp — data only */
+  --risk-low: #3fa876;
+  --risk-moderate: #d9b23d;
+  --risk-high: #e2793d;
+  --risk-severe: #cf4436;
+  --risk-no-travel: #a93a49;
+  --risk-unknown: #5a6472;
+
+  /* type */
+  --font-ui: 'Barlow', system-ui, -apple-system, sans-serif;
+  --font-data: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', monospace;
+
+  /* shape */
+  --radius-panel: 12px;
+  --radius-control: 8px;
+  --radius-pill: 999px;
 }
 
-* {
+/* ---------- base ---------- */
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
-body {
+* {
   margin: 0;
-  min-width: 320px;
-  min-height: 100vh;
 }
 
-code {
-  font-family: 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 0.85em;
-  background: rgba(255, 255, 255, 0.08);
-  padding: 0.15em 0.4em;
-  border-radius: 4px;
+html {
+  scrollbar-color: #b9c3cd transparent;
+}
+
+body {
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 15.5px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+img,
+svg {
+  display: block;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: rgba(168, 105, 14, 0.22);
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.15;
+}
+
+.mono {
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* ---------- app shell ---------- */
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+/*
+  The rail is fixed and spans the full viewport height, so only the content
+  column scrolls. Content clears the rail via margin-left.
+*/
+.main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  margin-left: 360px;
+}
+
+.rail {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 360px;
+  z-index: 10;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+  padding: 26px 24px 32px;
+  overflow-y: auto;
+}
+
+.results {
+  padding: 24px 28px 40px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+@media (max-width: 960px) {
+  .main {
+    margin-left: 0;
+  }
+
+  .rail {
+    position: static;
+    width: auto;
+    max-height: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .results {
+    padding: 20px 16px 32px;
+  }
+}
+
+/* ---------- planner form ---------- */
+
+.planner-title {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.planner-lede {
+  margin-top: 4px;
+  color: var(--text-3);
+  font-size: 13.5px;
+}
+
+.planner-form {
+  margin-top: 22px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field + .field {
+  margin-top: 18px;
+}
+
+.field > label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.hint {
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  font-size: max(1rem, 1em);
+  transition: border-color 0.15s ease;
+}
+
+/* Lead-icon fields: icon sits left of the text, inside the field. */
+.input--ico {
+  padding-left: 38px;
+}
+
+.lead-ico {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  color: var(--text-3);
+  pointer-events: none;
+  transition: color 0.15s ease;
+}
+
+.combo:hover .lead-ico,
+.combo:focus-within .lead-ico,
+.ico-wrap:hover .lead-ico,
+.ico-wrap:focus-within .lead-ico {
+  color: var(--accent);
+}
+
+.ico-wrap {
+  position: relative;
+}
+
+.input::placeholder {
+  color: var(--text-3);
+}
+
+.input:hover {
+  border-color: #97a3b0;
+}
+
+/* Deferred error styling: only after the user has committed a value. */
+.input:user-invalid,
+.input[aria-invalid='true'] {
+  border-color: var(--risk-severe);
+}
+
+.error-msg {
+  display: none;
+  font-size: 12.5px;
+  color: #b3261e;
+}
+
+.error-msg[data-shown='true'] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.load-presets {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.preset-btn {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  border-radius: var(--radius-pill);
+  padding: 4px 12px;
+  min-height: 28px;
+  font-size: 12px;
+  font-family: var(--font-data);
+  color: var(--text-3);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.preset-btn:hover {
+  color: var(--text);
+  border-color: var(--text-3);
+}
+
+.planner-submit {
+  margin-top: 24px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-weight: 700;
+  font-size: 15px;
+  cursor: pointer;
+  transition: transform 0.06s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn:active {
+  transform: translateY(1px) scale(0.99);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: progress;
+  transform: none;
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--text-2);
+}
+
+.btn-ghost:hover {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+/* ---------- plan grid ---------- */
+
+.plan-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+/* Route cards sit in a horizontal row under the full-width map. */
+.routes-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+/* ---------- panels ---------- */
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.panel-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.panel-note {
+  font-family: var(--font-data);
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+/* ---------- route cards ---------- */
+
+/*
+  The route selector is a native radio group. The input stays clipped even
+  when focused — the card's own outline (below) is the focus indicator.
+*/
+.route-radio {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.route-card {
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.route-card:hover {
+  border-color: var(--line-strong);
+  background: color-mix(in oklab, var(--surface) 88%, var(--surface-3));
+}
+
+.route-card:has(.route-radio:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.route-card:has(.route-radio:checked) {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, var(--accent-dim), transparent 70%), var(--surface);
+}
+
+.route-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 0;
+}
+
+.route-name {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.route-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid;
+  white-space: nowrap;
+}
+
+.chip--accent {
+  color: var(--accent-strong);
+  border-color: color-mix(in oklab, var(--accent) 55%, transparent);
+  background: var(--accent-dim);
+}
+
+.chip--blocked {
+  color: #b3261e;
+  border-color: color-mix(in oklab, var(--risk-severe) 55%, transparent);
+  background: color-mix(in oklab, var(--risk-severe) 14%, transparent);
+}
+
+.chip--warn {
+  color: var(--text-2);
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.route-stats {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 6px 16px 0;
+  font-family: var(--font-data);
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.route-stats .stat b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.route-body {
+  padding: 10px 16px 14px;
+}
+
+.riskbar {
+  display: flex;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--surface-3);
+}
+
+.riskbar-seg {
+  transition: width 0.5s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+@starting-style {
+  .riskbar-seg {
+    width: 0 !important;
+  }
+}
+
+.risk-summary {
+  margin-top: 6px;
+  font-family: var(--font-data);
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+/* Skeleton block standing in for RiskBar + summary while weather lands. */
+.risk-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.route-warnings {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.route-warning {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  font-size: 12.5px;
+  color: #8f5a0c;
+}
+
+.route-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* ---------- checkpoints ---------- */
+
+.ckpt-body {
+  padding: 12px 18px 16px;
+  overflow-x: auto;
+}
+
+.ckpt {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-data);
+  font-size: 12px;
+}
+
+.ckpt th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  text-align: left;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ckpt td {
+  padding: 7px 10px;
+  border-bottom: 1px solid color-mix(in oklab, var(--line) 55%, transparent);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.ckpt tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.level-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.level-chip .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* ---------- map + heatmap panels ---------- */
+
+.map-frame {
+  position: relative;
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #e8ecef;
+}
+
+.map-frame--routes {
+  height: clamp(380px, 52vh, 540px);
+}
+
+.map-frame--heat {
+  height: clamp(280px, 36vh, 380px);
+}
+
+.map-frame .maplibregl-map {
+  position: absolute;
+  inset: 0;
+}
+
+.map-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 13.5px;
+  background: var(--surface);
+}
+
+.map-legend {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  max-width: min(92%, 520px);
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(6px);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.map-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.map-legend .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.map-legend .swatch {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+/* MapLibre nav control — themed to the light paper surfaces. */
+.maplibregl-ctrl-group {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control) !important;
+  box-shadow: 0 6px 18px rgba(26, 33, 41, 0.12);
+  overflow: hidden;
+}
+
+.maplibregl-ctrl-group button {
+  width: 30px;
+  height: 30px;
+}
+
+.maplibregl-ctrl-group button + button {
+  border-top: 1px solid var(--line);
+}
+
+.maplibregl-ctrl-group button:hover {
+  background: var(--surface-3);
+}
+
+.maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+  filter: invert(35%) sepia(8%) saturate(700%) hue-rotate(170deg);
+}
+
+/* Attribution: tiny, dimmed, unobtrusive (© OSM chip, ODbL-safe). */
+.maplibregl-ctrl-attrib.maplibregl-compact {
+  background: rgba(255, 255, 255, 0.7) !important;
+  color: var(--text-3) !important;
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: var(--text-3) !important;
+}
+
+.heat-controls {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.heat-readout {
+  flex: none;
+  width: 128px;
+  text-align: center;
+}
+
+.heat-lead {
+  font-family: var(--font-data);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
+
+.heat-when {
+  font-family: var(--font-data);
+  font-size: 11px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.heat-slider {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.slider {
+  /* native range input, themed per the brand-consistent slider pattern */
+  --slider-track-size: 6px;
+  --slider-thumb-size: 18px;
+  --slider-track-color: var(--surface-3);
+  --slider-fill-color: var(--accent);
+  --slider-progress: 0%;
+
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.slider::-webkit-slider-runnable-track {
+  height: var(--slider-track-size);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    to right,
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--slider-thumb-size);
+  height: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: var(--slider-thumb-color);
+}
+
+.slider::-moz-range-track {
+  height: var(--slider-track-size);
+  border-radius: var(--radius-pill);
+  background: var(--slider-track-color);
+}
+
+.slider::-moz-range-progress {
+  height: var(--slider-track-size);
+  border-radius: var(--radius-pill);
+  background: var(--slider-fill-color);
+}
+
+.slider::-moz-range-thumb {
+  width: var(--slider-thumb-size);
+  height: var(--slider-thumb-size);
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: var(--slider-thumb-color);
+}
+
+.slider:disabled {
+  opacity: 0.45;
+  cursor: wait;
+}
+
+.heat-scale {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-data);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+/* ---------- empty + error states ---------- */
+
+/* Blank pre-plan map: the Americas as the operating area. */
+.map-frame--blank {
+  height: clamp(380px, 52vh, 540px);
+}
+
+.map-caption {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  max-width: min(92%, 480px);
+  padding: 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(6px);
+  font-size: 12px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.panel-error {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.panel-error h3 {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.panel-error p {
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.notice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--risk-moderate);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.notice svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--risk-moderate);
+}
+
+/* ---------- skeletons ----------
+   Shape-holding placeholders for Suspense fallbacks. Tone derives from the
+   surface via oklab mixing; the shimmer only runs when motion is welcome. */
+
+.sk {
+  --sk-tone: color-mix(in oklab, var(--text) 8%, var(--surface));
+  --sk-hi: color-mix(in oklab, var(--text) 15%, var(--surface));
+
+  background-color: var(--sk-tone);
+  border-radius: var(--radius-control);
+}
+
+.sk-line {
+  height: 12px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sk {
+    background-image: linear-gradient(110deg, transparent 32%, var(--sk-hi) 50%, transparent 68%);
+    background-attachment: fixed;
+    animation: sk-sweep 1.8s linear infinite;
+  }
+
+  @keyframes sk-sweep {
+    from {
+      background-position: -120% 0;
+    }
+
+    to {
+      background-position: 220% 0;
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  .sk {
+    forced-color-adjust: none;
+    background-color: GrayText;
+    background-image: none;
+    animation: none;
+  }
+}
+
+.sk-map {
+  height: clamp(380px, 52vh, 540px);
+  width: 100%;
+}
+
+.sk-heat {
+  height: clamp(280px, 36vh, 380px);
+  width: 100%;
+}
+
+.sk-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sk-card .sk-line.w40 {
+  width: 40%;
+}
+
+.sk-card .sk-line.w60 {
+  width: 60%;
+}
+
+.sk-card .sk-line.w85 {
+  width: 85%;
+}
+
+.sk-card .sk-bar {
+  height: 10px;
+}
+
+/* ---------- place combobox ---------- */
+
+.combo {
+	position: relative;
+}
+
+/* Country chips at the top of the suggestion popup. */
+.combo-chips {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	padding: 10px 10px 8px;
+	border-bottom: 1px solid var(--line);
+}
+
+.combo-chip {
+	border: 1px solid var(--line-strong);
+	background: transparent;
+	border-radius: var(--radius-pill);
+	padding: 3px 10px;
+	min-height: 26px;
+	font-size: 11.5px;
+	font-weight: 600;
+	color: var(--text-3);
+	cursor: pointer;
+	transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.combo-chip:hover {
+	color: var(--text);
+	border-color: var(--text-3);
+}
+
+.combo-chip[aria-pressed='true'] {
+	color: var(--accent);
+	border-color: var(--accent);
+	background: var(--accent-dim);
+}
+
+.combo-pop {
+	position: absolute;
+	top: calc(100% + 6px);
+	left: 0;
+	right: 0;
+	z-index: 40;
+	max-height: 320px;
+	overflow-y: auto;
+	background: var(--surface-2);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--radius-control);
+	box-shadow: 0 14px 32px rgba(26, 33, 41, 0.16);
+}
+
+/* Listbox reset: the browser default padding-inline-start stays on the ul
+   (the global reset zeroes margins only), which indented every row. */
+.combo-pop ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.combo-opt {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 9px 12px;
+	cursor: pointer;
+}
+
+.combo-opt b {
+	font-weight: 600;
+	font-size: 14px;
+	color: var(--text);
+}
+
+.combo-opt span {
+	margin-left: auto;
+	font-family: var(--font-data);
+	font-size: 11.5px;
+	color: var(--text-3);
+	white-space: nowrap;
+}
+
+.combo-opt:hover,
+.combo-opt[aria-selected='true'] {
+	background: var(--accent-dim);
+}
+
+.combo-opt[aria-selected='true'] b {
+	color: var(--accent-strong);
+}
+
+.combo-note {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 12px;
+	font-size: 12.5px;
+	color: var(--text-3);
+}
+
+/* ---------- departure picker ---------- */
+
+.dp {
+	position: relative;
+}
+
+.dp-row {
+	display: grid;
+	grid-template-columns: 1fr 118px;
+	gap: 8px;
+}
+
+.dp-date {
+	display: inline-flex;
+	align-items: center;
+	gap: 9px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.dp-date span {
+	flex: 1;
+}
+
+.dp-date-icon {
+	flex: none;
+	color: var(--text-3);
+	transition: color 0.15s ease;
+}
+
+.dp-date:hover .dp-date-icon,
+.dp-date:focus-visible .dp-date-icon,
+.dp-date[aria-expanded='true'] .dp-date-icon {
+	color: var(--accent);
+}
+
+.dp-caret {
+	flex: none;
+	color: var(--text-3);
+	transition: transform 0.15s ease;
+}
+
+.dp-date[aria-expanded='true'] .dp-caret {
+	transform: rotate(180deg);
+}
+
+.dp-time {
+	font-family: var(--font-data);
+	font-variant-numeric: tabular-nums;
+}
+
+.dp-pop {
+	position: absolute;
+	top: calc(100% + 6px);
+	left: 0;
+	z-index: 40;
+	width: max-content;
+	max-width: 100%;
+	padding: 14px;
+	background: var(--surface);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--radius-control);
+	box-shadow: 0 14px 32px rgba(26, 33, 41, 0.16);
+}
+
+.dpd-root {
+	font-size: 13px;
+}
+
+.dpd-month {
+	position: relative;
+}
+
+.dpd-nav {
+	position: absolute;
+	top: 0;
+	right: 0;
+	display: flex;
+	gap: 4px;
+}
+
+.dpd-caption {
+	padding: 2px 0 10px;
+}
+
+.dpd-caption-label {
+	font-weight: 700;
+	font-size: 13.5px;
+	color: var(--text);
+}
+
+.dpd-nav-btn {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	background: transparent;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-control);
+	color: var(--text-2);
+	cursor: pointer;
+	transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.dpd-nav-btn:hover:not(:disabled) {
+	border-color: var(--line-strong);
+	color: var(--text);
+}
+
+.dpd-nav-btn:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.dpd-chevron {
+	color: inherit;
+}
+
+.dpd-grid {
+	border-collapse: collapse;
+	margin-top: 4px;
+}
+
+.dpd-weekday {
+	width: 34px;
+	padding: 4px 0 6px;
+	text-align: center;
+	font-size: 10.5px;
+	font-weight: 600;
+	color: var(--text-3);
+}
+
+.dpd-day {
+	padding: 1px;
+	text-align: center;
+}
+
+.dpd-day-btn {
+	width: 32px;
+	height: 30px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--text-2);
+	font-size: 12.5px;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+}
+
+.dpd-day-btn:hover {
+	background: var(--surface-3);
+	color: var(--text);
+}
+
+.dpd-day.dpd--today .dpd-day-btn {
+	box-shadow: inset 0 0 0 1px var(--line-strong);
+	color: var(--text);
+}
+
+.dpd-day.dpd--outside .dpd-day-btn {
+	color: var(--text-3);
+	opacity: 0.45;
+}
+
+.dpd-day.dpd--disabled .dpd-day-btn {
+	color: var(--text-3);
+	opacity: 0.3;
+	cursor: default;
+	text-decoration: line-through;
+}
+
+.dpd-day.dpd--selected .dpd-day-btn {
+	background: var(--accent);
+	color: var(--accent-ink);
+	font-weight: 700;
+	opacity: 1;
+}
+
+.dpd-day.dpd--selected .dpd-day-btn:hover {
+	background: var(--accent-strong);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.combo-pop,
+	.dp-pop {
+		animation: pop-in 0.14s ease;
+	}
+
+	.combo-spin {
+		animation: combo-spin 0.9s linear infinite;
+	}
+
+	@keyframes pop-in {
+		from {
+			opacity: 0;
+			transform: translateY(-4px);
+		}
+	}
+
+	@keyframes combo-spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+}
+
+/* ---------- motion preferences ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
