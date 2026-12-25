@@ -10,10 +10,17 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource/barlow": "^5.3.1",
+    "@phosphor-icons/react": "^2.1.10",
+    "maplibre-gl": "^6.23.1",
+    "motion": "^15.0.3",
     "react": "^19.3.1",
+    "react-day-picker": "^10.0.3",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@types/geojson": "^7946.0.16",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
