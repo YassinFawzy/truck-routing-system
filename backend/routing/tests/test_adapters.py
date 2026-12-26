@@ -502,6 +502,45 @@ class TestMetno:
         with pytest.raises(WeatherError):
             fetch_hourly([CHICAGO], self.BASE, self.BASE + timedelta(hours=1))
 
+    @override_settings(WEATHER_PROVIDER="metno")
+    @responses.activate
+    def test_partial_hour_end_keeps_final_hour(self):
+        # Regression: a window ending mid-hour (20:56) must still include the
+        # 20:00 hour — flooring the end produced an empty window for trips
+        # shorter than an hour ("no forecast available for N of N checkpoints").
+        self._mock_metno([
+            self._step("2026-12-28T20:00:00Z", 6.0, 3.0, 1, 0.5),
+        ])
+        start = datetime(2026, 12, 28, 20, 0, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 28, 20, 56, tzinfo=timezone.utc)
+        series = fetch_hourly([CHICAGO], start, end)
+        vals = value_at(series[CHICAGO], start)
+        assert vals is not None
+        assert vals[0] == pytest.approx(6.0 * 2.2369363, rel=1e-5)
+
+    @override_settings(WEATHER_PROVIDER="openmeteo")
+    @responses.activate
+    def test_partial_hour_end_openmeteo(self):
+        # Same regression on the fallback path: end_hour is sent as ceil'd.
+        seen = {}
+
+        def callback(request):
+            q = parse_qs(urlparse(request.url).query)
+            seen["end_hour"] = q["end_hour"][0]
+            return (200, {}, json.dumps([{
+                "latitude": CHICAGO[0], "longitude": CHICAGO[1],
+                "hourly": {"time": ["2026-12-28T20:00"], "wind_speed_10m": [7.0],
+                           "rain": [0.0], "snowfall": [0.0]},
+            }]))
+
+        responses.add_callback(responses.GET, WEATHER_URL, callback=callback,
+                               content_type="application/json")
+        start = datetime(2026, 12, 28, 20, 0, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 28, 20, 56, tzinfo=timezone.utc)
+        series = fetch_hourly([CHICAGO], start, end)
+        assert value_at(series[CHICAGO], start) is not None
+        assert seen["end_hour"] == "2026-12-28T21:00"
+
 
 class TestCache:
     def test_get_set_expiry(self):

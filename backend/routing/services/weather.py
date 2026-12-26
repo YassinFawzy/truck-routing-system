@@ -264,6 +264,12 @@ def fetch_hourly(
     unique = sorted({(round(p[0], 5), round(p[1], 5)) for p in points})
     start = start_utc.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
     end = end_utc.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    # Round the end UP to keep the trailing partial hour: Open-Meteo treats
+    # end_hour as inclusive, and the met.no expansion filters hours against
+    # this value — flooring it (e.g. 20:56 → 20:00) produced an empty window
+    # for trips under an hour and dropped every route's final-hour checkpoint.
+    if end < end_utc:
+        end += timedelta(hours=1)
     key = (tuple(unique), start.isoformat(), end.isoformat())
     return _CACHE.get_or_set(key, lambda: _fetch_dispatch(unique, start, end))
 
