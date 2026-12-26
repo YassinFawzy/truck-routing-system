@@ -1,4 +1,16 @@
+import { setWorkerUrl } from 'maplibre-gl'
 import type { StyleSpecification, VectorSourceSpecification } from 'maplibre-gl'
+
+/*
+ * Worker pinning: Rolldown-Vite does not emit maplibre's worker chunk into
+ * the build output, so the runtime-resolved /assets/maplibre-gl-worker.mjs
+ * 404s on the deployed bundle — no worker means no tile decoding and no
+ * GeoJSON processing (blank basemap, no routes). The `?url` import makes
+ * Vite copy the file and return its real URL; setWorkerUrl() pins it before
+ * any Map is constructed (all map components import this module).
+ */
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
+setWorkerUrl(maplibreWorkerUrl)
 
 /*
  * Basemap: OpenFreeMap "Liberty" style; map data © OpenStreetMap
