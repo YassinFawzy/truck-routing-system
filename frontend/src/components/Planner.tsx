@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { MapPin, MapPinLine, Scales } from '@phosphor-icons/react'
+import { MapPinIcon, MapPinLineIcon, TruckIcon } from '@phosphor-icons/react'
 import { displayLabel } from '../lib/geocode'
 import type { PlaceSuggestion } from '../lib/geocode'
 import type { FieldErrors, PlanInput } from '../lib/types'
@@ -85,11 +85,6 @@ export function Planner({ planning, serverErrors, onPlan }: Props) {
 
 	return (
 		<>
-			<h2 className="planner-title">Plan a trip</h2>
-			<p className="planner-lede">
-				Three routes, weather risk at every checkpoint, and one recommended plan.
-			</p>
-
 			<form className="planner-form" onSubmit={handleSubmit} aria-busy={planning || undefined}>
 				<div className="field">
 					<label htmlFor="origin">Origin</label>
@@ -97,7 +92,7 @@ export function Planner({ planning, serverErrors, onPlan }: Props) {
 						id="origin"
 						name="origin"
 						placeholder="Town or city"
-						icon={<MapPin size={16} />}
+						icon={<MapPinIcon size={16} />}
 						describedBy={describedBy('origin', 'origin') ?? ''}
 						invalid={Boolean(errorFor('origin'))}
 						onPick={(place) => {
@@ -105,7 +100,6 @@ export function Planner({ planning, serverErrors, onPlan }: Props) {
 							if (place) clearClientError('origin')
 						}}
 					/>
-					<p className="hint" id="origin-hint">Where the trip starts — local to the departure time.</p>
 					<p className="error-msg" id="origin-error" data-shown={errorFor('origin') ? 'true' : undefined}>
 						{errorFor('origin')}
 					</p>
@@ -117,7 +111,7 @@ export function Planner({ planning, serverErrors, onPlan }: Props) {
 						id="destination"
 						name="destination"
 						placeholder="Town or city"
-						icon={<MapPinLine size={16} />}
+						icon={<MapPinLineIcon size={16} />}
 						describedBy={describedBy('destination', 'destination') ?? ''}
 						invalid={Boolean(errorFor('destination'))}
 						onPick={(place) => {
@@ -125,7 +119,6 @@ export function Planner({ planning, serverErrors, onPlan }: Props) {
 							if (place) clearClientError('destination')
 						}}
 					/>
-					<p className="hint" id="destination-hint">Must differ from the origin.</p>
 					<p className="error-msg" id="destination-error" data-shown={errorFor('destination') ? 'true' : undefined}>
 						{errorFor('destination')}
 					</p>
@@ -139,7 +132,6 @@ export function Planner({ planning, serverErrors, onPlan }: Props) {
 						describedBy={describedBy('departure', 'departure_local') ?? ''}
 						invalid={Boolean(errorFor('departure_local'))}
 					/>
-					<p className="hint" id="departure-hint">Local time at the origin. Forecasts reach about 16 days ahead.</p>
 					<p className="error-msg" id="departure-error" data-shown={errorFor('departure_local') ? 'true' : undefined}>
 						{errorFor('departure_local')}
 					</p>
@@ -148,7 +140,7 @@ export function Planner({ planning, serverErrors, onPlan }: Props) {
 				<div className="field">
 					<label htmlFor="load">Load weight (lb)</label>
 					<div className="ico-wrap">
-						<Scales size={16} className="lead-ico" aria-hidden="true" />
+						<TruckIcon size={16} className="lead-ico" aria-hidden="true" />
 						<input
 							id="load"
 							name="load"
@@ -163,9 +155,6 @@ export function Planner({ planning, serverErrors, onPlan }: Props) {
 							aria-invalid={errorFor('load_weight_lb') ? true : undefined}
 						/>
 					</div>
-					<p className="hint" id="load-hint">
-						Vehicle plus cargo, in pounds. Wind rules tighten above 30,000 lb and 40,000 lb.
-					</p>
 					<p className="error-msg" id="load-error" data-shown={errorFor('load_weight_lb') ? 'true' : undefined}>
 						{errorFor('load_weight_lb')}
 					</p>
