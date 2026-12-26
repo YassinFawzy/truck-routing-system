@@ -49,7 +49,7 @@ export function RouteCard({ base, summary, index, selected, onSelect }: Props) {
 						<b>{fmtDuration(base.duration_h)}</b> drive
 					</span>
 					<span className="stat">
-						avg risk <b>{summary ? summary.avg_risk.toFixed(1) : '–'}</b>/4
+						avg risk <b>{summary?.avg_risk != null ? summary.avg_risk.toFixed(1) : '–'}</b>/4
 					</span>
 				</div>
 

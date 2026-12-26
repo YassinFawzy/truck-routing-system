@@ -1136,19 +1136,28 @@ h3 {
 	font-size: 13px;
 }
 
+.dpd-months {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+}
+
 .dpd-month {
-	position: relative;
+	/* Flat container: caption, nav and grid join .dpd-months' flex row. */
+	display: contents;
 }
 
 .dpd-nav {
-	position: absolute;
-	top: 0;
-	right: 0;
+	position: static;
 	display: flex;
 	gap: 4px;
+	order: 2;
+	margin-left: auto;
 }
 
 .dpd-caption {
+	order: 1;
+	flex: 1;
 	padding: 2px 0 10px;
 }
 
@@ -1176,16 +1185,21 @@ h3 {
 	color: var(--text);
 }
 
-.dpd-nav-btn:disabled {
+.dpd-nav-btn:disabled,
+.dpd-nav-btn[aria-disabled='true'] {
 	opacity: 0.35;
 	cursor: default;
 }
 
 .dpd-chevron {
+	width: 14px;
+	height: 14px;
 	color: inherit;
 }
 
 .dpd-grid {
+	order: 3;
+	width: 100%;
 	border-collapse: collapse;
 	margin-top: 4px;
 }

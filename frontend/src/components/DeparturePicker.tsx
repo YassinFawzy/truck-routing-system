@@ -37,6 +37,20 @@ function tomorrow(): Date {
 	return d
 }
 
+/** Last selectable departure day: met.no's forecast covers ~9.5 days, so
+    day +9 is the cutoff (hours past it degrade to unknown checkpoints). */
+function horizonEnd(): Date {
+	const d = startOfToday()
+	d.setDate(d.getDate() + 9)
+	return d
+}
+
+/** First day of d's month — v10 compares the displayed month's first day
+    against start/endMonth bounds, so the bounds must be month starts. */
+function monthStart(d: Date): Date {
+	return new Date(d.getFullYear(), d.getMonth(), 1)
+}
+
 const dateFmt = new Intl.DateTimeFormat('en-US', {
 	weekday: 'short',
 	month: 'short',
@@ -156,7 +170,17 @@ export function DeparturePicker({ id, name, describedBy, invalid }: Props) {
 						showOutsideDays
 						selected={date}
 						defaultMonth={date}
-						disabled={[{ before: startOfToday() }]}
+						startMonth={monthStart(startOfToday())}
+						endMonth={monthStart(horizonEnd())}
+						disabled={[{ before: startOfToday() }, { after: horizonEnd() }]}
+						/* v10 emits modifier classes as rdp-*; map them to the
+						   dpd--* names the stylesheet actually targets. */
+						modifiersClassNames={{
+							selected: 'dpd--selected',
+							today: 'dpd--today',
+							disabled: 'dpd--disabled',
+							outside: 'dpd--outside',
+						}}
 						onSelect={(d) => {
 							if (d) setDate(d)
 							setOpen(false)

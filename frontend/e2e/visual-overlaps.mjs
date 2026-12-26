@@ -44,7 +44,6 @@ const routesStage1 = {
   })),
 }
 
-const lv = (l) => ({ ...routesStage1.routes[0].checkpoints[0], unknown: false, level: l })
 const routeSummary = (i, levels, flags = {}) => ({
   id: `route-${i + 1}`,
   distance_mi: routesStage1.routes[i].distance_mi,

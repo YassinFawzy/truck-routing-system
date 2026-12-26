@@ -52,7 +52,8 @@ export interface RouteSummary extends RouteBase {
   checkpoints: Checkpoint[]
   risk_miles: Partial<Record<RiskLevel, number>>
   unknown_miles: number
-  avg_risk: number
+  /** Miles-weighted mean of level ranks; null when NO checkpoint had forecast data. */
+  avg_risk: number | null
   blocked: boolean
   unusable: boolean
   recommended: boolean
