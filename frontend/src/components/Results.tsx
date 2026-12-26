@@ -1,3 +1,9 @@
+/**
+ * Switch for the results column:
+ *   - no request -> blank Americas map, the empty state (lazy-loaded)
+ *   - a request  -> PlanView inside an ErrorBoundary keyed by request.key,
+ *     so each new plan starts with a clean error slate.
+ */
 import { Suspense, lazy } from 'react'
 import type { PlanRequestState } from '../lib/types'
 import PlanView from './PlanView'

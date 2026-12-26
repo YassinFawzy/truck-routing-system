@@ -1,3 +1,13 @@
+/**
+ * The plan view renders the two pipeline stages:
+ *   - Stage 1 (routesPromise) is read with use(): the map, route cards, and
+ *     checkpoint skeletons appear as soon as it resolves.
+ *   - Stage 2 (assessPromise) is tracked by promise identity in state, never
+ *     re-created in render (React 19 suspense hazard). Risk fills in when it
+ *     settles; a retry swaps in a fresh promise, which reads as "pending".
+ *   - The corridor heatmap fetch starts only after the assess promise settles —
+ *     the backend stores the grid metadata at the end of stage 2.
+ */
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { use } from 'react'
 import { motion, useReducedMotion } from 'motion/react'

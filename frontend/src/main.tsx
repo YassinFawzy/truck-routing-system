@@ -1,3 +1,6 @@
+// Entry point: fonts, MapLibre stylesheet, and the global stylesheet load
+// before App mounts. StrictMode double-runs effects in dev — the app's
+// fetch effects carry their own guards for that.
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource/barlow/400.css'
