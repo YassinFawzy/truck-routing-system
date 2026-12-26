@@ -20,12 +20,14 @@ from routing.services.routing import (
     haversine_km,
 )
 from routing.services.weather import WeatherError, clear_cache, fetch_hourly, value_at
+from django.test import override_settings
 
 ORS_URL = re.compile(
     r"https://api\.heigit\.org/openrouteservice/v2/directions/driving-hgv/geojson"
 )
 GEOCODE_URL = re.compile(r"https://geocoding-api\.open-meteo\.com/v1/search.*")
 WEATHER_URL = re.compile(r"https://api\.open-meteo\.com/v1/forecast.*")
+METNO_URL = re.compile(r"https://api\.met\.no/weatherapi/locationforecast/2\.0/compact.*")
 
 CHICAGO = (41.8781, -87.6298)
 EVANSTON = (42.045, -87.688)
@@ -415,6 +417,90 @@ class TestWeather:
             fetch_hourly([CHICAGO],
                          datetime(2026, 12, 25, 14, 0, tzinfo=timezone.utc),
                          datetime(2026, 12, 25, 18, 0, tzinfo=timezone.utc))
+
+
+class TestMetno:
+    """met.no provider: unit conversion, block expansion, snow estimate, fallback."""
+
+    BASE = datetime(2026, 12, 26, 14, 0, tzinfo=timezone.utc)
+
+    @staticmethod
+    def _step(t: str, wind_ms: float, temp_c: float, hours: int, precip_mm):
+        data = {
+            "instant": {"details": {"wind_speed": wind_ms, "air_temperature": temp_c}},
+        }
+        key = "next_1_hours" if hours == 1 else "next_6_hours"
+        details = {"precipitation_amount": precip_mm} if precip_mm is not None else {}
+        data[key] = {"details": details}
+        return {"time": t, "data": data}
+
+    def _mock_metno(self, steps):
+        responses.add(responses.GET, METNO_URL,
+                      json={"properties": {"timeseries": steps}},
+                      content_type="application/json")
+
+    @override_settings(WEATHER_PROVIDER="metno")
+    @responses.activate
+    def test_units_expansion_and_snow(self):
+        # 10 m/s -> 22.369 mph; 5.08 mm/h -> 0.2 in/h; freezing step -> snow only
+        self._mock_metno([
+            self._step("2026-12-26T14:00:00Z", 10.0, 20.0, 1, 5.08),
+            self._step("2026-12-26T15:00:00Z", 5.0, -2.0, 1, 1.0),
+        ])
+        series = fetch_hourly([CHICAGO], self.BASE, self.BASE + timedelta(hours=2))
+        vals14 = value_at(series[CHICAGO], self.BASE + timedelta(minutes=30))
+        vals15 = value_at(series[CHICAGO], self.BASE + timedelta(hours=1, minutes=30))
+        assert vals14 == pytest.approx((22.369363, 0.2, 0.0), rel=1e-5)
+        assert vals15[0] == pytest.approx(11.184681, rel=1e-5)
+        assert vals15[1] == 0.0
+        assert vals15[2] == pytest.approx(1.0 * 0.039370079 * 10.0, rel=1e-5)
+
+    @override_settings(WEATHER_PROVIDER="metno")
+    @responses.activate
+    def test_six_hour_block_split_evenly(self):
+        # 12 mm over a 6 h block -> 2 mm/h; wind held at the step instant
+        self._mock_metno([
+            self._step("2026-12-26T14:00:00Z", 8.0, 10.0, 6, 12.0),
+        ])
+        series = fetch_hourly([CHICAGO], self.BASE, self.BASE + timedelta(hours=2))
+        v14 = value_at(series[CHICAGO], self.BASE)
+        v15 = value_at(series[CHICAGO], self.BASE + timedelta(hours=1))
+        assert v14 == pytest.approx((8.0 * 2.2369363, 2.0 * 0.039370079, 0.0), rel=1e-5)
+        assert v15 == v14
+        assert series[CHICAGO]["time"] == [
+            "2026-12-26T14:00", "2026-12-26T15:00"]
+
+    @override_settings(WEATHER_PROVIDER="auto")
+    @responses.activate
+    def test_auto_falls_back_to_openmeteo(self):
+        responses.add(responses.GET, METNO_URL, json={}, status=500)
+        responses.add(responses.GET, WEATHER_URL, json=[{
+            "latitude": CHICAGO[0], "longitude": CHICAGO[1],
+            "hourly": {"time": ["2026-12-26T14:00"], "wind_speed_10m": [12.0],
+                       "rain": [0.01], "snowfall": [0.0]},
+        }])
+        series = fetch_hourly([CHICAGO], self.BASE, self.BASE + timedelta(hours=1))
+        assert value_at(series[CHICAGO], self.BASE) == pytest.approx((12.0, 0.01, 0.0))
+        assert any("met.no" in c.request.url for c in responses.calls)
+
+    @override_settings(WEATHER_PROVIDER="openmeteo")
+    @responses.activate
+    def test_openmeteo_provider_skips_metno(self):
+        responses.add(responses.GET, WEATHER_URL, json=[{
+            "latitude": CHICAGO[0], "longitude": CHICAGO[1],
+            "hourly": {"time": ["2026-12-26T14:00"], "wind_speed_10m": [9.0],
+                       "rain": [0.0], "snowfall": [0.0]},
+        }])
+        series = fetch_hourly([CHICAGO], self.BASE, self.BASE + timedelta(hours=1))
+        assert value_at(series[CHICAGO], self.BASE) == pytest.approx((9.0, 0.0, 0.0))
+        assert not any("met.no" in c.request.url for c in responses.calls)
+
+    @override_settings(WEATHER_PROVIDER="metno")
+    @responses.activate
+    def test_metno_500_raises_when_no_fallback(self):
+        responses.add(responses.GET, METNO_URL, json={}, status=503)
+        with pytest.raises(WeatherError):
+            fetch_hourly([CHICAGO], self.BASE, self.BASE + timedelta(hours=1))
 
 
 class TestCache:

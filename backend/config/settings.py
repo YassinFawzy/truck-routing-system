@@ -171,6 +171,19 @@ OPEN_METEO_GEOCODE_URL = os.environ.get(
 OPEN_METEO_API_KEY = os.environ.get('OPEN_METEO_API_KEY', '')
 
 # ---------------------------------------------------------------------------
+# Weather provider. 'auto' = MET Norway first (free, no key, global), then
+# Open-Meteo fallback. Open-Meteo's free tier is per-IP and cloud hosts
+# (Render) share one egress IP across tenants — that IP gets 429-throttled
+# persistently. met.no requires an identifying User-Agent on every request.
+# ---------------------------------------------------------------------------
+WEATHER_PROVIDER = os.environ.get('WEATHER_PROVIDER', 'auto')
+METNO_BASE_URL = os.environ.get(
+    'METNO_BASE_URL', 'https://api.met.no/weatherapi/locationforecast/2.0/compact')
+METNO_USER_AGENT = os.environ.get(
+    'METNO_USER_AGENT',
+    'Crosswind/1.0 (truck trip weather; https://github.com/YassinFawzy/truck-routing-system)')
+
+# ---------------------------------------------------------------------------
 # Logging — per-stage pipeline timing (routing.timing), one INFO line per
 # stage with a per-request id. Evidence for first-fail diagnosis (B2).
 # ---------------------------------------------------------------------------

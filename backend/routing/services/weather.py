@@ -17,6 +17,7 @@ to a list here either way.
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -30,6 +31,12 @@ FORECAST_HORIZON_DAYS = 16  # Open-Meteo hourly maximum — drives input validat
 HOURLY_VARS = ("wind_speed_10m", "rain", "snowfall")
 _CACHE = TTLCache(ttl_seconds=900)
 WEATHER_TIMEOUT_S = 30
+
+# met.no unit conversions and snow estimation
+_MS_TO_MPH = 2.2369362920544
+_MM_TO_IN = 0.039370078740157
+_SNOW_WATER_RATIO = 10.0  # depth inches per water-equivalent inch
+_RAIN_ABOVE_C = 0.5  # precipitation counts as rain above this air temperature
 
 _session = requests.Session()
 
@@ -62,7 +69,9 @@ def _retry_after_seconds(resp: requests.Response) -> float:
         return 3.0
 
 
-def _fetch(points: list[tuple[float, float]], start_utc: datetime, end_utc: datetime) -> dict:
+def _fetch_openmeteo(
+    points: list[tuple[float, float]], start_utc: datetime, end_utc: datetime
+) -> dict:
     first, last = forecast_window(datetime.now(timezone.utc))
     start = min(max(start_utc, first), last)
     end = min(max(end_utc, start), last)
@@ -131,6 +140,116 @@ def _index_response(
     return out
 
 
+def _fetch_metno(
+    points: list[tuple[float, float]], start_utc: datetime, end_utc: datetime
+) -> dict[tuple[float, float], dict]:
+    """MET Norway Locationforecast 2.0 compact — one request per point.
+
+    met.no has no multi-point endpoint and publishes water-equivalent
+    precipitation only (no snowfall field), so points are fetched in a small
+    pool (fair-use friendly) and snow is estimated from the water amount
+    when the air temperature is at or below freezing. met.no's terms require
+    an identifying User-Agent and result caching — results are cached by
+    fetch_hourly (15-min TTL) and each plan fetches each point once.
+    """
+    headers = {
+        "User-Agent": settings.METNO_USER_AGENT,
+        "Accept": "application/json",
+    }
+
+    def fetch_one(point: tuple[float, float]):
+        lat, lon = point
+        started = time.perf_counter()
+        resp = _session.get(
+            settings.METNO_BASE_URL,
+            params={"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"},
+            headers=headers,
+            timeout=WEATHER_TIMEOUT_S,
+        )
+        log_event("weather_call", provider="metno", http=resp.status_code,
+                  elapsed_ms=round((time.perf_counter() - started) * 1000))
+        if resp.status_code != 200:
+            raise WeatherError(f"weather service error (HTTP {resp.status_code})")
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise WeatherError("weather service returned invalid JSON") from exc
+        return point, _metno_series(payload, start_utc, end_utc)
+
+    if len(points) == 1:
+        return dict([fetch_one(points[0])])
+    with ThreadPoolExecutor(max_workers=min(4, len(points))) as pool:
+        return dict(pool.map(fetch_one, points))
+
+
+def _metno_series(payload: dict, start_utc: datetime, end_utc: datetime) -> dict:
+    """Convert a met.no timeseries into the hourly series contract.
+
+    Steps are expanded to hours: next_1_hours covers 1 h, next_6_hours covers
+    6 h (precipitation is the block total, split evenly across its hours; wind
+    is held at the step's instant value). Hours outside [start_utc, end_utc)
+    are dropped, hours with no covering step are simply absent — value_at
+    returns None for them, which renders as an unknown (gray) checkpoint.
+    """
+    hours: dict[str, tuple[float, float, float]] = {}
+    for step in payload.get("properties", {}).get("timeseries", []):
+        t = datetime.fromisoformat(
+            step["time"].replace("Z", "+00:00")).astimezone(timezone.utc)
+        t = t.replace(minute=0, second=0, microsecond=0)
+        data = step.get("data", {})
+        instant = (data.get("instant", {}).get("details") or {})
+        wind_ms = instant.get("wind_speed")
+        temp_c = instant.get("air_temperature")
+        block = data.get("next_1_hours")
+        span = 1
+        if block is None:
+            block = data.get("next_6_hours")
+            span = 6
+        if block is None or wind_ms is None:
+            continue
+        amount_mm = (block.get("details") or {}).get("precipitation_amount")
+        water_in = (amount_mm / span * _MM_TO_IN) if amount_mm is not None else None
+        if water_in is not None and temp_c is not None and temp_c <= _RAIN_ABOVE_C:
+            rain, snow = 0.0, water_in * _SNOW_WATER_RATIO
+        else:
+            rain, snow = water_in, 0.0
+        wind_mph = float(wind_ms) * _MS_TO_MPH
+        step_h = t
+        for _ in range(span):
+            if start_utc <= step_h < end_utc:
+                hours[step_h.strftime("%Y-%m-%dT%H:00")] = (wind_mph, rain, snow)
+            step_h += timedelta(hours=1)
+    ordered = sorted(hours.items())
+    return {
+        "time": [k for k, _ in ordered],
+        "wind": [v[0] for _, v in ordered],
+        "rain": [v[1] for _, v in ordered],
+        "snow": [v[2] for _, v in ordered],
+    }
+
+
+def _fetch_dispatch(
+    points: list[tuple[float, float]], start_utc: datetime, end_utc: datetime
+) -> dict:
+    """Provider selection: 'auto' tries met.no, then Open-Meteo fallback.
+
+    Open-Meteo's free tier is per-IP, and cloud hosts (Render) share one
+    egress IP across tenants — that IP gets 429-throttled persistently.
+    met.no's free tier carries no such wall, so it runs first; the legacy
+    Open-Meteo path stays as fallback and for 'openmeteo' mode (tests).
+    """
+    provider = settings.WEATHER_PROVIDER
+    if provider in ("metno", "auto"):
+        try:
+            return _fetch_metno(points, start_utc, end_utc)
+        except (WeatherError, requests.RequestException) as exc:
+            log_event("weather_provider_fallback", to="openmeteo",
+                      reason=str(exc)[:140])
+            if provider == "metno":
+                raise
+    return _fetch_openmeteo(points, start_utc, end_utc)
+
+
 def fetch_hourly(
     points: list[tuple[float, float]], start_utc: datetime, end_utc: datetime
 ) -> dict[tuple[float, float], dict]:
@@ -143,7 +262,7 @@ def fetch_hourly(
     start = start_utc.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
     end = end_utc.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
     key = (tuple(unique), start.isoformat(), end.isoformat())
-    return _CACHE.get_or_set(key, lambda: _fetch(unique, start, end))
+    return _CACHE.get_or_set(key, lambda: _fetch_dispatch(unique, start, end))
 
 
 def clear_cache() -> None:
