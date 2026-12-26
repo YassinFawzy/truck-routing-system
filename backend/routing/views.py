@@ -21,7 +21,7 @@ GET  /api/plan/heatmap/  corridor grid for a stored, assessed plan.
 Validation (400 with per-field errors):
   - origin != destination (resolved coordinates within 1 km = same place)
   - load weight > 0, no upper limit (checked in both stages)
-  - departure not in the past, not beyond the 16-day forecast horizon
+  - departure not in the past, not beyond the weather forecast horizon
 Service failures map to 502.
 """
 from __future__ import annotations

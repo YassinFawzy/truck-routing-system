@@ -27,7 +27,9 @@ from django.conf import settings
 from .cache import TTLCache
 from .logctx import log_event
 
-FORECAST_HORIZON_DAYS = 16  # Open-Meteo hourly maximum — drives input validation
+FORECAST_HORIZON_DAYS = 11  # validation window: every local hour of picker day +9
+# (met.no covers ~9.5 days from now; hours beyond it yield unknown checkpoints,
+# which the assess pipeline already handles as "sparse forecast".)
 HOURLY_VARS = ("wind_speed_10m", "rain", "snowfall")
 _CACHE = TTLCache(ttl_seconds=900)
 WEATHER_TIMEOUT_S = 30
@@ -48,12 +50,13 @@ class WeatherError(Exception):
 def forecast_window(now_utc: datetime) -> tuple[datetime, datetime]:
     """(first_allowed_hour, last_allowed_hour) for start_hour/end_hour.
 
-    Verified live: the API allows today 00:00 UTC through
-    today 00:00 + 383 hours (16 days anchored at midnight today).
+    Anchored at today 00:00 UTC, spanning FORECAST_HORIZON_DAYS − the last
+    hour of the horizon's final calendar day. Provider coverage beyond the
+    horizon is irrelevant: the picker already caps departures at day +9.
     """
     first = now_utc.astimezone(timezone.utc).replace(
         hour=0, minute=0, second=0, microsecond=0)
-    return first, first + timedelta(hours=383)
+    return first, first + timedelta(hours=FORECAST_HORIZON_DAYS * 24 - 1)
 
 
 def forecast_horizon_end(now_utc: datetime) -> datetime:
