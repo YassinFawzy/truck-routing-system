@@ -42,3 +42,16 @@ def attach_heatmap(plan_id: str, heatmap: dict) -> None:
     if entry is not None:
         entry["heatmap"] = heatmap
         _store.set(plan_id, entry)
+
+
+def clear_heatmap(plan_id: str) -> None:
+    """Drop any cached corridor grid.
+
+    A re-assessment can move the recommendation to a different route, so a
+    grid built for the old corridor would be stale. GET /api/plan/heatmap/
+    rebuilds (and re-caches) on the next request.
+    """
+    entry = _store.get(plan_id)
+    if entry is not None and entry.get("heatmap") is not None:
+        entry["heatmap"] = None
+        _store.set(plan_id, entry)

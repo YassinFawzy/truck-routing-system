@@ -9,6 +9,7 @@ import responses
 from django.test import RequestFactory
 
 from routing import views
+from routing.services import planstore
 from routing.tests.test_adapters import ors_collection, ors_feature
 
 ORS_URL = re.compile(
@@ -328,3 +329,20 @@ class TestHeatmap:
         request = RequestFactory().get("/api/plan/heatmap/?plan_id=nope")
         response = views.plan_heatmap(request)
         assert response.status_code == 404
+
+    @responses.activate
+    def test_reassess_clears_cached_heatmap(self):
+        _mock_short_trip_plan_mocks()
+        routes_response = _post_routes(_post_body())
+        assert routes_response.status_code == 200
+        plan_id = json.loads(routes_response.content)["plan_id"]
+
+        assess_response = _post_assess({"plan_id": plan_id, "load_weight_lb": 30000})
+        assert assess_response.status_code == 200
+
+        # A grid cached before a re-assessment must not survive it: the
+        # recommendation may move to a different route.
+        planstore.attach_heatmap(plan_id, {"stale": True})
+        reassess_response = _post_assess({"plan_id": plan_id, "load_weight_lb": 30000})
+        assert reassess_response.status_code == 200
+        assert planstore.get(plan_id)["heatmap"] is None

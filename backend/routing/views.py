@@ -42,7 +42,7 @@ from .services import routing as rt
 from .services import weather as wx
 from .services.geocode import GeoResult, GeocodeError, geocode, local_to_utc
 from .services.logctx import new_request_id, request_id, stage_timer
-from .services.planstore import attach_heatmap, get as planstore_get
+from .services.planstore import attach_heatmap, clear_heatmap, get as planstore_get
 from .services.planstore import save as planstore_save
 from .services.planstore import update as planstore_update
 from .services.routing import RoutingError, haversine_km
@@ -367,6 +367,9 @@ def _assess_stage(plan_id: str, load_lb: float) -> tuple[dict | None, JsonRespon
                 "total_mi": payload["routes"][recommended_index]["distance_mi"],
             },
         )
+        # A re-assessment can move the recommendation; a corridor grid cached
+        # for the previous route would be stale, so drop it.
+        clear_heatmap(plan_id)
         return payload, None
 
 
@@ -419,7 +422,7 @@ def plan_heatmap(request):
     plan_id = request.GET.get("plan_id", "")
     entry = planstore_get(plan_id) if plan_id else None
     if entry is None or "coords" not in entry.get("meta", {}):
-        return _not_found("plan not found or expired — run POST /api/plan again")
+        return _not_found("plan not found, expired, or not yet assessed — plan the trip again")
     if entry.get("heatmap") is None:
         from .services import heatmap as hm
 
