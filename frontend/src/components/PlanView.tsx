@@ -2,15 +2,17 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { use } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { Variants } from 'motion/react'
-import { ApiError } from '../lib/api'
+import { ApiError, fetchHeatmapSafe } from '../lib/api'
+import type { HeatmapResult } from '../lib/api'
 import { fmtLocal, fmtLoad } from '../lib/format'
 import type { Plan, PlanRequestState, RouteSummary } from '../lib/types'
 import { Checkpoints } from './Checkpoints'
 import { PanelError } from './ErrorBoundary'
 import { RouteCard } from './RouteCard'
-import { CkptSkeleton, MapSkeleton } from './Skeletons'
+import { CkptSkeleton, HeatmapSkeleton, MapSkeleton } from './Skeletons'
 
 const RouteMap = lazy(() => import('./RouteMap'))
+const Heatmap = lazy(() => import('./Heatmap'))
 
 interface Props {
 	request: PlanRequestState
@@ -75,6 +77,32 @@ export default function PlanView({ request, onReplan, onRetryAssess }: Props) {
 				: { status: 'pending', plan: null, error: null }
 
 	const plan: Plan | null = assess.status === 'done' ? assess.plan : null
+
+	// Corridor forecast (stage 3): the backend can only build the grid once
+	// assessment has stored the recommended route's geometry, so the fetch
+	// starts HERE — after the assess promise settles — instead of racing
+	// stage 1. The promise is created in this already-committed parent and
+	// handed to the lazy child, so its use() can never mint a fresh promise
+	// mid-suspension; a retry swaps it from the retryHeatmap handler below.
+	const [heat, setHeat] = useState<{ planId: string; promise: Promise<HeatmapResult> } | null>(
+		null,
+	)
+	// Ref guard: StrictMode double-runs this effect before the first setHeat
+	// lands, and two queued updaters would both see `prev === null` and mint
+	// two corridor fetches. The ref makes it strictly one fetch per plan.
+	const heatKeyRef = useRef<string | null>(null)
+	useEffect(() => {
+		const planId = request.planId
+		if (!plan || !planId || heatKeyRef.current === planId) return
+		heatKeyRef.current = planId
+		setHeat({ planId, promise: fetchHeatmapSafe(planId) })
+	}, [plan, request.planId])
+	const retryHeatmap = () => {
+		const planId = request.planId
+		if (!planId) return
+		heatKeyRef.current = planId
+		setHeat({ planId, promise: fetchHeatmapSafe(planId) })
+	}
 
 	// Snap the selection to the recommended route once risk lands — unless
 	// the user already picked one while the forecast was loading.
@@ -175,6 +203,20 @@ export default function PlanView({ request, onReplan, onRetryAssess }: Props) {
 					) : (
 						<CkptSkeleton />
 					)}
+				</section>
+			)}
+
+			{heat && (
+				<section className="panel">
+					<div className="panel-head">
+						<h3 className="panel-title">Corridor forecast</h3>
+						<span className="panel-note">
+							Weather-only risk around the recommended route · 48 h lookahead
+						</span>
+					</div>
+					<Suspense fallback={<HeatmapSkeleton />}>
+						<Heatmap promise={heat.promise} onReplan={onReplan} onRetry={retryHeatmap} />
+					</Suspense>
 				</section>
 			)}
 		</>

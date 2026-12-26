@@ -621,7 +621,7 @@ h3 {
 }
 
 .map-frame--heat {
-  height: clamp(280px, 36vh, 380px);
+  height: clamp(300px, 40vh, 420px);
 }
 
 .map-frame .maplibregl-map {
@@ -719,7 +719,8 @@ h3 {
 .heat-controls {
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 14px 18px;
   padding: 14px 18px 16px;
   border-top: 1px solid var(--line);
 }
@@ -743,6 +744,28 @@ h3 {
   font-size: 11px;
   color: var(--text-3);
   margin-top: 2px;
+}
+
+/* One-glance corridor summary at the selected lead time. */
+.heat-worst {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.heat-worst-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
 }
 
 .heat-slider {
@@ -935,7 +958,7 @@ h3 {
 }
 
 .sk-heat {
-  height: clamp(280px, 36vh, 380px);
+  height: clamp(300px, 40vh, 420px);
   width: 100%;
 }
 
