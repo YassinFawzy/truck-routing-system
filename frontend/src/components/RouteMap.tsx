@@ -34,7 +34,10 @@ function toLngLat(geometry: [number, number][]): [number, number][] {
 	return geometry.map(([lat, lon]) => [lon, lat])
 }
 
-function routesSource(routes: (RouteSummary | RoutedRoute)[]): FeatureCollection {
+function routesSource(
+	routes: (RouteSummary | RoutedRoute)[],
+	selectedId: string,
+): FeatureCollection {
 	return {
 		type: 'FeatureCollection',
 		features: routes.map((route) => {
@@ -45,6 +48,9 @@ function routesSource(routes: (RouteSummary | RoutedRoute)[]): FeatureCollection
 					id: route.id,
 					recommended: summary.recommended === true,
 					blocked: summary.blocked === true,
+					// Drives the layer split: the selected route paints in its own
+					// layers above the others, so overlapping road stays amber.
+					selected: route.id === selectedId,
 				},
 				geometry: { type: 'LineString', coordinates: toLngLat(route.geometry) },
 			}
@@ -145,20 +151,16 @@ function endpointsSource(routed: PlanRoutesResult): FeatureCollection {
 	}
 }
 
-function lineColorExpr(selectedId: string): unknown[] {
-	// Tuned for the light OpenFreeMap Liberty basemap.
+function lineColorExpr(): unknown[] {
+	// Tuned for the light OpenFreeMap Liberty basemap. The selected route no
+	// longer participates: it paints in the dedicated route-sel layers above,
+	// so overlapping road can never cover the amber selection.
 	return [
 		'case',
-		['==', ['get', 'id'], selectedId],
-		'#a8690e',
 		['==', ['get', 'recommended'], true],
 		'#c47a15',
 		'#67737e',
 	]
-}
-
-function lineWidthExpr(selectedId: string): unknown[] {
-	return ['case', ['==', ['get', 'id'], selectedId], 5, 3.5]
 }
 
 function lineDashExpr(): unknown[] {
@@ -184,10 +186,10 @@ export default function RouteMap({ routed, plan, selectedId, onSelect }: Props) 
 		const apply = () => {
 			const map = mapRef.current
 			if (!map || !map.getLayer('route-line')) return
-			map.setPaintProperty('route-line', 'line-color', lineColorExpr(selectedId) as never)
-			map.setPaintProperty('route-line', 'line-width', lineWidthExpr(selectedId) as never)
+			// Selection no longer changes paint properties: the `selected`
+			// feature property drives the static filters on the split layers.
 			const routesData = map.getSource('routes') as GeoJSONSource | undefined
-			if (routesData) routesData.setData(routesSource(routed.routes))
+			if (routesData) routesData.setData(routesSource(routed.routes, selectedId))
 			const checkpoints = map.getSource('checkpoints') as GeoJSONSource | undefined
 			const risk = map.getSource('risk-segments') as GeoJSONSource | undefined
 			if (checkpoints) checkpoints.setData(selectedRoute ? checkpointsSource(selectedRoute) : EMPTY_COLLECTION)
@@ -232,7 +234,7 @@ export default function RouteMap({ routed, plan, selectedId, onSelect }: Props) 
 				let styleReady = false
 				map.once('style.load', () => {
 					styleReady = true
-					map.addSource('routes', { type: 'geojson', data: routesSource(routed.routes) })
+					map.addSource('routes', { type: 'geojson', data: routesSource(routed.routes, selectedId) })
 					// Risk sources start empty; the assessed plan fills them in.
 					map.addSource('checkpoints', { type: 'geojson', data: EMPTY_COLLECTION })
 					map.addSource('risk-segments', { type: 'geojson', data: EMPTY_COLLECTION })
@@ -242,15 +244,40 @@ export default function RouteMap({ routed, plan, selectedId, onSelect }: Props) 
 						id: 'route-casing',
 						type: 'line',
 						source: 'routes',
+						// Casing for the unselected routes only — the selected route
+						// carries its own casing painted above this whole group.
+						filter: ['!=', ['get', 'selected'], true],
 						paint: { 'line-color': '#fbfcfd', 'line-width': 7, 'line-opacity': 0.9 },
 					})
 					map.addLayer({
 						id: 'route-line',
 						type: 'line',
 						source: 'routes',
+						filter: ['!=', ['get', 'selected'], true],
 						paint: {
-							'line-color': lineColorExpr(selectedId) as never,
-							'line-width': lineWidthExpr(selectedId) as never,
+							'line-color': lineColorExpr() as never,
+							'line-width': 3.5,
+							'line-dasharray': lineDashExpr() as never,
+						},
+					})
+					// The selected route paints above the other routes' casing and
+					// lines, so shared/overlapping road always shows the amber
+					// selection instead of whichever feature drew last.
+					map.addLayer({
+						id: 'route-sel-casing',
+						type: 'line',
+						source: 'routes',
+						filter: ['==', ['get', 'selected'], true],
+						paint: { 'line-color': '#fbfcfd', 'line-width': 8, 'line-opacity': 0.95 },
+					})
+					map.addLayer({
+						id: 'route-sel-line',
+						type: 'line',
+						source: 'routes',
+						filter: ['==', ['get', 'selected'], true],
+						paint: {
+							'line-color': '#a8690e',
+							'line-width': 5,
 							'line-dasharray': lineDashExpr() as never,
 						},
 					})
@@ -318,16 +345,20 @@ export default function RouteMap({ routed, plan, selectedId, onSelect }: Props) 
 					if (!styleReady) setStyleFailed(true)
 				})
 
-				map.on('click', 'route-line', (event) => {
-					const id = event.features?.[0]?.properties?.id
-					if (typeof id === 'string') onSelect(id)
-				})
-				map.on('mouseenter', 'route-line', () => {
-					map.getCanvas().style.cursor = 'pointer'
-				})
-				map.on('mouseleave', 'route-line', () => {
-					map.getCanvas().style.cursor = ''
-				})
+				// Hover/click bind to both route layers: the selected route lives
+				// in its own layer, so it needs its own bindings too.
+				for (const layer of ['route-line', 'route-sel-line']) {
+					map.on('click', layer, (event) => {
+						const id = event.features?.[0]?.properties?.id
+						if (typeof id === 'string') onSelect(id)
+					})
+					map.on('mouseenter', layer, () => {
+						map.getCanvas().style.cursor = 'pointer'
+					})
+					map.on('mouseleave', layer, () => {
+						map.getCanvas().style.cursor = ''
+					})
+				}
 
 				teardown = () => {
 					observer.disconnect()
