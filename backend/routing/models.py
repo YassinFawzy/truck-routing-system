@@ -1,3 +1,2 @@
-from django.db import models
-
-# Create your models here.
+"""No database models. The app keeps all state in memory — the plan store
+(services/planstore.py) and the route cache (services/cache.py)."""

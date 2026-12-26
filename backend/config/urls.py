@@ -1,3 +1,5 @@
+"""Root URL config. The whole API mounts under /api/ via the routing app."""
+
 from django.contrib import admin
 from django.urls import include, path
 
