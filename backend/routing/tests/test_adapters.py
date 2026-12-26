@@ -368,11 +368,16 @@ class TestWeather:
         responses.add_callback(responses.GET, WEATHER_URL, callback=callback,
                                content_type="application/json")
 
+    @staticmethod
+    def _today(h: int) -> datetime:
+        """Today's UTC clock at hour h — always inside the allowed forecast window."""
+        return datetime.now(timezone.utc).replace(hour=h, minute=0, second=0, microsecond=0)
+
     @responses.activate
     def test_bulk_fetch_and_value_at(self):
         self._mock_two_locations()
-        start = datetime(2026, 12, 25, 14, 0, tzinfo=timezone.utc)
-        end = datetime(2026, 12, 25, 18, 0, tzinfo=timezone.utc)
+        start = self._today(14)
+        end = self._today(18)
         series = fetch_hourly([CHICAGO, ATLANTA], start, end)
         # points are sorted; Atlanta (lat 33) comes first
         assert set(series.keys()) == {(33.749, -84.388), (41.8781, -87.6298)}
@@ -382,11 +387,11 @@ class TestWeather:
     @responses.activate
     def test_value_at_missing_hour_is_none(self):
         self._mock_two_locations()
-        start = datetime(2026, 12, 25, 14, 0, tzinfo=timezone.utc)
-        end = datetime(2026, 12, 25, 18, 0, tzinfo=timezone.utc)
+        start = self._today(14)
+        end = self._today(18)
         series = fetch_hourly([CHICAGO], start, end)
         assert value_at(series[(41.8781, -87.6298)],
-                        datetime(2026, 12, 26, 3, 0, tzinfo=timezone.utc)) is None
+                        start + timedelta(days=1)) is None
 
     @responses.activate
     def test_null_values_are_unknown(self):

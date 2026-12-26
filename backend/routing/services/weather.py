@@ -53,6 +53,15 @@ def forecast_horizon_end(now_utc: datetime) -> datetime:
     return forecast_window(now_utc)[1]
 
 
+def _retry_after_seconds(resp: requests.Response) -> float:
+    """Wait time for a 429 retry: honors Retry-After, clamped to [1, 8] s."""
+    raw = (resp.headers.get("Retry-After") or "").strip()
+    try:
+        return min(max(float(raw), 1.0), 8.0)
+    except ValueError:
+        return 3.0
+
+
 def _fetch(points: list[tuple[float, float]], start_utc: datetime, end_utc: datetime) -> dict:
     first, last = forecast_window(datetime.now(timezone.utc))
     start = min(max(start_utc, first), last)
@@ -69,8 +78,11 @@ def _fetch(points: list[tuple[float, float]], start_utc: datetime, end_utc: date
         "start_hour": start.strftime("%Y-%m-%dT%H:%M"),
         "end_hour": end.strftime("%Y-%m-%dT%H:%M"),
     }
+    if settings.OPEN_METEO_API_KEY:
+        # Moves the rate-limit budget from the (shared) egress IP to our key.
+        params["apikey"] = settings.OPEN_METEO_API_KEY
     last_exc: Exception | None = None
-    for attempt in range(2):  # one retry on transient failures
+    for attempt in range(2):  # one retry on transient failures (incl. 429)
         started = time.perf_counter()
         try:
             resp = _session.get(
@@ -86,6 +98,15 @@ def _fetch(points: list[tuple[float, float]], start_utc: datetime, end_utc: date
         if resp.status_code >= 500:
             last_exc = WeatherError(f"weather service error (HTTP {resp.status_code})")
             continue
+        if resp.status_code == 429:
+            wait = _retry_after_seconds(resp)
+            last_exc = WeatherError("weather service rate limited (HTTP 429)")
+            log_event("weather_call", attempt=attempt + 1, status="rate_limited",
+                      wait_s=wait)
+            if attempt == 0:
+                time.sleep(wait)
+                continue
+            raise last_exc
         if resp.status_code != 200:
             raise WeatherError(f"weather service error (HTTP {resp.status_code})")
         payload = resp.json()

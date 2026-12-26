@@ -166,6 +166,9 @@ OPEN_METEO_FORECAST_URL = os.environ.get(
     'OPEN_METEO_FORECAST_URL', 'https://api.open-meteo.com/v1/forecast')
 OPEN_METEO_GEOCODE_URL = os.environ.get(
     'OPEN_METEO_GEOCODE_URL', 'https://geocoding-api.open-meteo.com/v1/search')
+# Optional: free key from open-meteo.com raises the per-key limit above the
+# shared-IP limit — matters when the backend runs on a cloud host (Render).
+OPEN_METEO_API_KEY = os.environ.get('OPEN_METEO_API_KEY', '')
 
 # ---------------------------------------------------------------------------
 # Logging — per-stage pipeline timing (routing.timing), one INFO line per
